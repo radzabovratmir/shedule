@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Расписание 9А</title>
-<meta name="claude:search" content="Школьное расписание 9А в реальном времени. Большие часы с секундами, текущий урок, внеурочки и классный час, таймер до конца урока или перемены и следующий урок. Тёмный стеклянный дизайн, вкладки Пн–Сб, у предметов свои цвета. Есть вкладка домашних заданий и голосовой помощник, который отвечает про расписание. Похоже на школьный дневник или трекер расписания.">
+<meta name="claude:search" content="Школьное расписание 9А в реальном времени. Большие часы с секундами, текущий урок, внеурочки и классный час, таймер до конца урока или перемены и следующий урок. Тёмный стеклянный дизайн, вкладки Пн–Сб, у предметов свои цвета. Есть вкладка домашних заданий. Похоже на школьный дневник или трекер расписания.">
 <meta name="color-scheme" content="dark">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -40,13 +40,6 @@ background:radial-gradient(circle at 20% 0%,#2a2f6b 0%,transparent 55%),radial-g
 .l.done{opacity:.35}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6ee7b7;margin-right:6px;animation:p 1.2s infinite}
 @keyframes p{50%{opacity:.2}}
-.ask{display:flex;gap:6px;margin-bottom:6px}
-.ask input{flex:1;min-width:0;padding:11px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.07);color:#fff;font-size:14px}
-.ask button{padding:0 14px;border:0;border-radius:12px;background:#3b82f6;color:#fff;font-size:18px}
-#mic{background:#6ee7b7;color:#14152a}
-#mic.rec{background:#f87171;animation:p 1s infinite}
-#ans{font-size:13px;opacity:.9;margin:0 2px 10px}
-#ans:empty{display:none}
 #mode{display:flex;gap:6px;margin-bottom:10px}
 #mode button{flex:1;padding:10px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#c9cdf0;font-weight:700}
 #mode button.on{background:#3b82f6;color:#fff;border-color:#3b82f6}
@@ -69,8 +62,6 @@ select option{color:#000}
 <body>
 <div class="clock"><div class="c" id="clk"></div><div class="d" id="dt"></div></div>
 <div class="hero" id="hero"></div>
-<div class='ask'><input id='q' placeholder='Спроси: что дальше? Запиши дз…' enterkeyhint='send'><button id='mic' style='display:none' title='Голос'>🎤</button><button id='go'>➤</button></div>
-<div id='ans'></div>
 <div id='mode'><button id='m1' class='on' onclick='setMode(0)'>📅 Расписание</button><button id='m2' onclick='setMode(1)'>📝 ДЗ</button></div>
 <div id='hwv' style='display:none'></div>
 <div id="tabs"></div>
@@ -143,7 +134,7 @@ function render(){
     return '<div class="'+c+'"><div class="n" style="background:'+color(x)+'">'+x.num+'</div><div class="t"><b>'+x.n+'</b><small>'+(x.r?"каб. "+x.r:"&nbsp;")+'</small>'+hwBadge(x)+'</div><div class="tm">'+f(x.s)+'<br>'+f(x.e)+'</div></div>';
   }).join("");
 }
-let mode='sch',HW=[],DELETED=[],dbDoc=null,dict=null,listening=false,base='',seq=0,syncTimer=null,hwChannel=null;
+let mode='sch',HW=[],DELETED=[],dbDoc=null,seq=0,syncTimer=null,hwChannel=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>\x22\x27]/g,c=>'&#'+c.charCodeAt(0)+';');
 const SUBJ=[...new Set(I.flat().filter(x=>x.t===0).map(x=>x.n))];
@@ -152,7 +143,6 @@ const dlabel=k=>{const a=k.split('-');return new Date(+a[0],a[1]-1,+a[2]).toLoca
 function nextDate(sub){const n=new Date();for(let k=1;k<=14;k++){const d=new Date(n.getFullYear(),n.getMonth(),n.getDate()+k),w=(d.getDay()+6)%7;if(w<6&&I[w].some(x=>x.t===0&&x.n===sub))return d}return new Date(n.getFullYear(),n.getMonth(),n.getDate()+1)}
 function hwSource(h){return h.sourceDevice?'с '+h.sourceDevice:'источник не указан'}
 function hwBadge(x){if(x.t!==0)return '';const p=HW.filter(h=>!h.done&&h.sub===x.n);return p.length?`<div class='hwb'>📝 ${esc(p.map(h=>h.text+' ('+hwSource(h)+')').join('; '))}</div>`:''}
-function matchSubj(s){s=String(s||'').toLowerCase();return SUBJ.find(x=>x.toLowerCase()===s)||SUBJ.find(x=>x.toLowerCase().includes(s)||s.includes(x.toLowerCase()))}
 function persistLocal(){try{localStorage.setItem('hw9a',JSON.stringify(HW));localStorage.setItem('hw9a_deleted',JSON.stringify(DELETED))}catch(e){}}
 function saveToCloud(){if(!dbDoc)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{dbDoc.set({items:HW,deleted:DELETED,updatedAt:Date.now()}).catch(()=>{})},250)}
 function save(){persistLocal();if(hwChannel)hwChannel.postMessage({items:HW,deleted:DELETED});saveToCloud()}
@@ -173,23 +163,6 @@ function row(h){return `<div class='hwr${h.done?' dn':''}'><input type='checkbox
 function renderHw(){const el=$('hwv');if(mode!=='hw'){el.style.display='none';return}el.style.display='';const a=HW.filter(h=>!h.done).sort((p,q)=>p.due<q.due?-1:1),d=HW.filter(h=>h.done);
 el.innerHTML=`<div class='hwform'><select id='hs'>${SUBJ.map(s=>`<option>${esc(s)}</option>`).join('')}</select><input id='ht' placeholder='Что задали'><button onclick='addFromForm()'>＋</button></div>`+(a.length?a.map(row).join(''):`<div class='empty'>ДЗ нет, красота 😎</div>`)+(d.length?`<div class='empty'>Сделано</div>`+d.map(row).join(''):'')}
 function renderAll(){render();renderHw()}
-async function ask(q,spoken){const box=$('ans');box.textContent='Думаю…';
-try{const sm=await claude.use('sample');if(!sm){box.textContent='Вопросы и голос работают, когда страница открыта в аккаунте Claude';return}
-const n=new Date(),ctx={now:n.toLocaleString('ru-RU'),weekday:['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][(n.getDay()+6)%7],schedule:I.map((d,i)=>({day:D[i],items:d.map(x=>x.n+' '+f(x.s)+'-'+f(x.e)+(x.r?' каб.'+x.r:''))})),hw:HW.filter(h=>!h.done).map(h=>({sub:h.sub,text:h.text,due:h.due})),subjects:SUBJ};
-const r=await sm.json(`Ты помощник школьника, отвечай по-русски, коротко (1-2 предложения), по-дружески. Данные: ${JSON.stringify(ctx)}. Вопрос: ${q}. Верни ТОЛЬКО JSON: {"say":"ответ","add_hw":null или {"subject":"предмет из subjects","text":"что задали"}}. add_hw заполняй только если просят записать домашку.`);
-let say=String((r&&r.say)||'Не понял, повтори');
-if(r&&r.add_hw){const s=matchSubj(r.add_hw.subject);if(s&&r.add_hw.text){addHW(s,String(r.add_hw.text));say+=' ✅'}}
-box.textContent=say;
-if(spoken){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(say);u.lang='ru-RU';speechSynthesis.speak(u)}catch(e){}}
-}catch(e){box.textContent=e&&e.code==='not_granted'?'Нужно разрешить доступ к Claude':'Не вышло, попробуй ещё раз'}}
-$('go').onclick=()=>{const v=$('q').value.trim();if(v)ask(v,false)};
-$('q').onkeydown=e=>{if(e.key==='Enter'){const v=$('q').value.trim();if(v)ask(v,false)}};
-(async()=>{try{dict=await claude.use('dictation')}catch(e){}
-if(!dict)return;const mic=$('mic');mic.style.display='';
-dict.onPartial(({text})=>{$('q').value=(base+' '+text).trim()});
-dict.onFinal(({text})=>{base=(base+' '+text).trim();$('q').value=base});
-dict.onState(({state})=>{listening=state==='listening';mic.className=listening?'rec':''});
-mic.onclick=()=>{if(!listening){base='';$('q').value='';dict.start().catch(()=>{})}else{dict.stop().then(()=>{const v=$('q').value.trim();if(v)ask(v,true)}).catch(()=>{})}}})();
 async function syncCloud(){if(!dbDoc)return;try{const s=await dbDoc.get();if(s.exists){mergeHomework(s.data()||{});saveToCloud()}}catch(e){}}
 async function load(){
   try{const r=localStorage.getItem('hw9a');if(r)HW=JSON.parse(r)||[]}catch(e){}
