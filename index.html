@@ -142,7 +142,7 @@ function render(){
     return '<div class="'+c+'"><div class="n" style="background:'+color(x)+'">'+x.num+'</div><div class="t"><b>'+x.n+'</b><small>'+(x.r?"каб. "+x.r:"&nbsp;")+'</small>'+hwBadge(x)+'</div><div class="tm">'+f(x.s)+'<br>'+f(x.e)+'</div></div>';
   }).join("");
 }
-let mode='sch',HW=[],dbDoc=null,dict=null,listening=false,base='',seq=0;
+let mode='sch',HW=[],DELETED=[],dbDoc=null,dict=null,listening=false,base='',seq=0,syncTimer=null,hwChannel=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>\x22\x27]/g,c=>'&#'+c.charCodeAt(0)+';');
 const SUBJ=[...new Set(I.flat().filter(x=>x.t===0).map(x=>x.n))];
@@ -151,10 +151,18 @@ const dlabel=k=>{const a=k.split('-');return new Date(+a[0],a[1]-1,+a[2]).toLoca
 function nextDate(sub){const n=new Date();for(let k=1;k<=14;k++){const d=new Date(n.getFullYear(),n.getMonth(),n.getDate()+k),w=(d.getDay()+6)%7;if(w<6&&I[w].some(x=>x.t===0&&x.n===sub))return d}return new Date(n.getFullYear(),n.getMonth(),n.getDate()+1)}
 function hwBadge(x){if(x.t!==0)return '';const p=HW.filter(h=>!h.done&&h.sub===x.n);return p.length?`<div class='hwb'>📝 ${esc(p.map(h=>h.text).join('; '))}</div>`:''}
 function matchSubj(s){s=String(s||'').toLowerCase();return SUBJ.find(x=>x.toLowerCase()===s)||SUBJ.find(x=>x.toLowerCase().includes(s)||s.includes(x.toLowerCase()))}
-function save(){try{localStorage.setItem('hw9a',JSON.stringify(HW))}catch(e){}if(dbDoc)dbDoc.set({items:HW}).catch(()=>{})}
-function addHW(sub,text){HW.push({id:Date.now()+(seq++),sub,text,due:dkey(nextDate(sub)),done:false});save();renderAll()}
-function tog(id){const h=HW.find(x=>x.id===id);if(h){h.done=!h.done;save();renderAll()}}
-function del(id){HW=HW.filter(x=>x.id!==id);save();renderAll()}
+function persistLocal(){try{localStorage.setItem('hw9a',JSON.stringify(HW));localStorage.setItem('hw9a_deleted',JSON.stringify(DELETED))}catch(e){}}
+function saveToCloud(){if(!dbDoc)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{dbDoc.set({items:HW,deleted:DELETED,updatedAt:Date.now()}).catch(()=>{})},250)}
+function save(){persistLocal();if(hwChannel)hwChannel.postMessage({items:HW,deleted:DELETED});saveToCloud()}
+function mergeHomework(remote){const deleted=new Set([...DELETED,...(remote.deleted||[])].map(String));const by=new Map();
+  (HW||[]).concat(remote.items||[]).forEach(h=>{if(!h||h.id==null)return;const k=String(h.id);if(deleted.has(k))return;const prev=by.get(k);const prevTime=prev&&Number(prev.updatedAt||0);const nextTime=Number(h.updatedAt||0);if(!prev||nextTime>=prevTime)by.set(k,h)});
+  HW=[...by.values()].filter(h=>!deleted.has(String(h.id)));
+  DELETED=[...deleted];
+  persistLocal();renderAll();
+}
+function addHW(sub,text){const now=Date.now();HW.push({id:now+(seq++),sub,text,due:dkey(nextDate(sub)),done:false,updatedAt:now});save();renderAll()}
+function tog(id){const h=HW.find(x=>x.id===id);if(h){h.done=!h.done;h.updatedAt=Date.now();save();renderAll()}}
+function del(id){HW=HW.filter(x=>x.id!==id);DELETED.push(String(id));save();renderAll()}
 function addFromForm(){const t=$('ht').value.trim();if(t)addHW($('hs').value,t)}
 function setMode(i){mode=i?'hw':'sch';$('m1').className=i?'':'on';$('m2').className=i?'on':'';renderAll()}
 function row(h){return `<div class='hwr${h.done?' dn':''}'><input type='checkbox' ${h.done?'checked':''} onchange='tog(${h.id})'><div class='t'><b>${esc(h.sub)}</b><small>${esc(h.text)} · к ${esc(dlabel(h.due))}</small></div><button onclick='del(${h.id})'>✕</button></div>`}
@@ -178,9 +186,16 @@ dict.onPartial(({text})=>{$('q').value=(base+' '+text).trim()});
 dict.onFinal(({text})=>{base=(base+' '+text).trim();$('q').value=base});
 dict.onState(({state})=>{listening=state==='listening';mic.className=listening?'rec':''});
 mic.onclick=()=>{if(!listening){base='';$('q').value='';dict.start().catch(()=>{})}else{dict.stop().then(()=>{const v=$('q').value.trim();if(v)ask(v,true)}).catch(()=>{})}}})();
-async function load(){try{const r=localStorage.getItem('hw9a');if(r)HW=JSON.parse(r)||[]}catch(e){}
-renderAll();
-try{const db=await claude.use('db'),us=await claude.use('user');if(db&&us){const id=await us.id();dbDoc=db.doc('data/users/'+id+'/hw');const s=await dbDoc.get();if(s.exists){HW=JSON.parse(JSON.stringify(s.data().items||[]));renderAll()}}}catch(e){}}
+async function syncCloud(){if(!dbDoc)return;try{const s=await dbDoc.get();if(s.exists){mergeHomework(s.data()||{});saveToCloud()}}catch(e){}}
+async function load(){
+  try{const r=localStorage.getItem('hw9a');if(r)HW=JSON.parse(r)||[]}catch(e){}
+  try{const r=localStorage.getItem('hw9a_deleted');if(r)DELETED=JSON.parse(r)||[]}catch(e){}
+  renderAll();
+  if('BroadcastChannel'in window){hwChannel=new BroadcastChannel('hw9a-sync');hwChannel.onmessage=e=>{if(!e.data)return;mergeHomework(e.data)}}
+  window.addEventListener('storage',e=>{if(e.key==='hw9a'||e.key==='hw9a_deleted')loadLocalAndRender()});
+  try{const db=await claude.use('db'),us=await claude.use('user');if(db&&us){const id=await us.id();dbDoc=db.doc('data/users/'+id+'/hw');await syncCloud();if(HW.length||DELETED.length)saveToCloud();setInterval(syncCloud,5000);window.addEventListener('focus',syncCloud);document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncCloud()})}}catch(e){}
+}
+function loadLocalAndRender(){try{const r=localStorage.getItem('hw9a');HW=r?JSON.parse(r)||[]:[]}catch(e){}try{const r=localStorage.getItem('hw9a_deleted');DELETED=r?JSON.parse(r)||[]:[]}catch(e){}renderAll()}
 render();setInterval(render,1000);load();
 </script>
 </body>
