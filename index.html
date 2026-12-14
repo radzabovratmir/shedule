@@ -49,6 +49,11 @@ background:radial-gradient(circle at 20% 0%,#2a2f6b 0%,transparent 55%),radial-g
 .hwform select{max-width:42%}
 .hwform input{flex:1}
 .hwform button{padding:0 14px;border:0;border-radius:12px;background:#6ee7b7;color:#14152a;font-size:20px;font-weight:800}
+.syncform{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}
+.syncform input{flex:1 1 180px;min-width:0;padding:9px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.07);color:#fff;font-size:13px}
+.syncform button{padding:8px 10px;border:1px solid rgba(255,255,255,.15);border-radius:10px;background:rgba(255,255,255,.08);color:#f2f4ff;font-size:12px}
+.syncstatus{min-height:18px;margin:0 2px 8px;font-size:12px;opacity:.75}
+.syncstatus.err{color:#fca5a5;opacity:1}
 .hwr{display:flex;align-items:center;gap:10px;padding:10px 12px;margin:6px 0;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08)}
 .hwr.dn{opacity:.45}
 .hwr.dn small{text-decoration:line-through}
@@ -134,7 +139,7 @@ function render(){
     return '<div class="'+c+'"><div class="n" style="background:'+color(x)+'">'+x.num+'</div><div class="t"><b>'+x.n+'</b><small>'+(x.r?"каб. "+x.r:"&nbsp;")+'</small>'+hwBadge(x)+'</div><div class="tm">'+f(x.s)+'<br>'+f(x.e)+'</div></div>';
   }).join("");
 }
-let mode='sch',HW=[],DELETED=[],dbDoc=null,seq=0,syncTimer=null,hwChannel=null;
+let mode='sch',HW=[],DELETED=[],seq=0,syncTimer=null,hwChannel=null,syncApi='',syncCode='',syncPromise=null,localRevision=0;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>\x22\x27]/g,c=>'&#'+c.charCodeAt(0)+';');
 const SUBJ=[...new Set(I.flat().filter(x=>x.t===0).map(x=>x.n))];
@@ -144,10 +149,11 @@ function nextDate(sub){const n=new Date();for(let k=1;k<=14;k++){const d=new Dat
 function hwSource(h){return h.sourceDevice?'с '+h.sourceDevice:'источник не указан'}
 function hwBadge(x){if(x.t!==0)return '';const p=HW.filter(h=>!h.done&&h.sub===x.n);return p.length?`<div class='hwb'>📝 ${esc(p.map(h=>h.text+' ('+hwSource(h)+')').join('; '))}</div>`:''}
 function persistLocal(){try{localStorage.setItem('hw9a',JSON.stringify(HW));localStorage.setItem('hw9a_deleted',JSON.stringify(DELETED))}catch(e){}}
-function saveToCloud(){if(!dbDoc)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{dbDoc.set({items:HW,deleted:DELETED,updatedAt:Date.now()}).catch(()=>{})},250)}
-function save(){persistLocal();if(hwChannel)hwChannel.postMessage({items:HW,deleted:DELETED});saveToCloud()}
-function mergeHomework(remote){const deleted=new Set([...DELETED,...(remote.deleted||[])].map(String));const by=new Map();
-  (HW||[]).concat(remote.items||[]).forEach(h=>{if(!h||h.id==null)return;const k=String(h.id);if(deleted.has(k))return;const prev=by.get(k);const prevTime=prev&&Number(prev.updatedAt||0);const nextTime=Number(h.updatedAt||0);if(!prev||nextTime>=prevTime)by.set(k,h)});
+function setSyncStatus(text,isError=false){const el=$('syncStatus');if(el){el.textContent=text;el.className='syncstatus'+(isError?' err':'')}}
+function saveToCloud(){if(!syncApi||!syncCode)return;clearTimeout(syncTimer);syncTimer=setTimeout(syncCloud,250)}
+function save(){localRevision++;persistLocal();if(hwChannel)hwChannel.postMessage({items:HW,deleted:DELETED});saveToCloud()}
+function mergeHomework(remote){remote=remote||{};const deleted=new Set([...DELETED,...(Array.isArray(remote.deleted)?remote.deleted:[])].map(String));const by=new Map();
+  (HW||[]).concat(Array.isArray(remote.items)?remote.items:[]).forEach(h=>{if(!h||h.id==null)return;const k=String(h.id);if(deleted.has(k))return;const prev=by.get(k);const prevTime=prev&&Number(prev.updatedAt||0);const nextTime=Number(h.updatedAt||0);if(!prev||nextTime>=prevTime)by.set(k,h)});
   HW=[...by.values()].filter(h=>!deleted.has(String(h.id)));
   DELETED=[...deleted];
   persistLocal();renderAll();
@@ -161,16 +167,36 @@ function addFromForm(){const t=$('ht').value.trim();if(t)addHW($('hs').value,t)}
 function setMode(i){mode=i?'hw':'sch';$('m1').className=i?'':'on';$('m2').className=i?'on':'';renderAll()}
 function row(h){return `<div class='hwr${h.done?' dn':''}'><input type='checkbox' ${h.done?'checked':''} onchange='tog(${h.id})'><div class='t'><b>${esc(h.sub)}</b><small>${esc(h.text)} · к ${esc(dlabel(h.due))} · добавлено ${esc(hwSource(h))}</small></div><button class='edit' aria-label='Изменить задание' onclick='editHW(${h.id})'>✎</button><button aria-label='Удалить задание' onclick='del(${h.id})'>✕</button></div>`}
 function renderHw(){const el=$('hwv');if(mode!=='hw'){el.style.display='none';return}el.style.display='';const a=HW.filter(h=>!h.done).sort((p,q)=>p.due<q.due?-1:1),d=HW.filter(h=>h.done);
-el.innerHTML=`<div class='hwform'><select id='hs'>${SUBJ.map(s=>`<option>${esc(s)}</option>`).join('')}</select><input id='ht' placeholder='Что задали'><button onclick='addFromForm()'>＋</button></div>`+(a.length?a.map(row).join(''):`<div class='empty'>ДЗ нет, красота 😎</div>`)+(d.length?`<div class='empty'>Сделано</div>`+d.map(row).join(''):'')}
+el.innerHTML=`<div class='syncform'><input id='syncApi' type='url' placeholder='URL Cloudflare Worker' value='${esc(syncApi)}'><input id='syncCode' placeholder='Общий код' autocomplete='off' value='${esc(syncCode)}'><button onclick='connectSync()'>Подключить</button><button onclick='generateSyncCode()'>Создать код</button><button onclick='copySyncCode()'>Копировать код</button></div><div class='syncstatus' id='syncStatus'>${syncApi&&syncCode?'Синхронизация подключена':'Укажи URL Worker и общий код для синхронизации между устройствами'}</div><div class='hwform'><select id='hs'>${SUBJ.map(s=>`<option>${esc(s)}</option>`).join('')}</select><input id='ht' placeholder='Что задали'><button onclick='addFromForm()'>＋</button></div>`+(a.length?a.map(row).join(''):`<div class='empty'>ДЗ нет, красота 😎</div>`)+(d.length?`<div class='empty'>Сделано</div>`+d.map(row).join(''):'')}
 function renderAll(){render();renderHw()}
-async function syncCloud(){if(!dbDoc)return;try{const s=await dbDoc.get();if(s.exists){mergeHomework(s.data()||{});saveToCloud()}}catch(e){}}
+async function syncRequest(method,data){const options={method,cache:'no-store',headers:{Authorization:'Bearer '+syncCode}};if(data){options.headers['Content-Type']='application/json';options.body=JSON.stringify(data)}const response=await fetch(syncApi+'/sync',options);if(!response.ok){let detail='';try{detail=(await response.json()).error||''}catch(e){}throw new Error(detail||`HTTP ${response.status}`)}return response.json()}
+async function syncCloud(){
+  if(!syncApi||!syncCode)return;
+  if(syncPromise)return syncPromise;
+  const startedAtRevision=localRevision;
+  syncPromise=(async()=>{setSyncStatus('Синхронизация…');const remote=await syncRequest('GET');mergeHomework(remote);const merged=await syncRequest('POST',{items:HW,deleted:DELETED});mergeHomework(merged);setSyncStatus('Синхронизировано')})()
+    .catch(e=>{setSyncStatus('Ошибка синхронизации: '+e.message,true)})
+    .finally(()=>{syncPromise=null;if(localRevision>startedAtRevision)saveToCloud()});
+  return syncPromise
+}
+async function connectSync(){
+  const api=$('syncApi').value.trim().replace(/\/+$/,''),code=$('syncCode').value.trim();
+  try{const parsed=new URL(api);if(parsed.protocol!=='https:'&&!(parsed.protocol==='http:'&&parsed.hostname==='localhost'))throw new Error('URL должен начинаться с https://');if(!/^[A-Za-z0-9_-]{20,128}$/.test(code))throw new Error('Код должен содержать от 20 до 128 латинских букв, цифр, «_» или «-»')}
+  catch(e){setSyncStatus(e.message||'Проверь URL Worker',true);return}
+  syncApi=api;syncCode=code;
+  try{localStorage.setItem('hw9a_sync_api',syncApi);localStorage.setItem('hw9a_sync_code',syncCode)}catch(e){setSyncStatus('Не удалось сохранить настройки в браузере: '+e.message,true);return}
+  renderHw();await syncCloud()
+}
+function generateSyncCode(){if(!crypto.randomUUID){setSyncStatus('Браузер не поддерживает генерацию безопасного кода',true);return}const el=$('syncCode');el.value=crypto.randomUUID();setSyncStatus('Код создан. Подключи его на обоих устройствах и не публикуй')}
+async function copySyncCode(){const code=$('syncCode').value.trim();if(!code){setSyncStatus('Сначала создай или введи код',true);return}try{await navigator.clipboard.writeText(code);setSyncStatus('Код скопирован — введи его на втором устройстве')}catch(e){setSyncStatus('Не удалось скопировать код: '+e.message,true)}}
 async function load(){
   try{const r=localStorage.getItem('hw9a');if(r)HW=JSON.parse(r)||[]}catch(e){}
   try{const r=localStorage.getItem('hw9a_deleted');if(r)DELETED=JSON.parse(r)||[]}catch(e){}
+  try{syncApi=localStorage.getItem('hw9a_sync_api')||'';syncCode=localStorage.getItem('hw9a_sync_code')||''}catch(e){}
   renderAll();
-  if('BroadcastChannel'in window){hwChannel=new BroadcastChannel('hw9a-sync');hwChannel.onmessage=e=>{if(!e.data)return;mergeHomework(e.data)}}
-  window.addEventListener('storage',e=>{if(e.key==='hw9a'||e.key==='hw9a_deleted')loadLocalAndRender()});
-  try{const db=await claude.use('db'),us=await claude.use('user');if(db&&us){const id=await us.id();dbDoc=db.doc('data/users/'+id+'/hw');await syncCloud();if(HW.length||DELETED.length)saveToCloud();setInterval(syncCloud,5000);window.addEventListener('focus',syncCloud);document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncCloud()})}}catch(e){}
+  if('BroadcastChannel'in window){hwChannel=new BroadcastChannel('hw9a-sync');hwChannel.onmessage=e=>{if(!e.data)return;mergeHomework(e.data);saveToCloud()}}
+  window.addEventListener('storage',e=>{if(e.key==='hw9a'||e.key==='hw9a_deleted'){loadLocalAndRender();saveToCloud()}});
+  if(syncApi&&syncCode){await syncCloud();setInterval(syncCloud,10000);window.addEventListener('focus',syncCloud);document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncCloud()})}
 }
 function loadLocalAndRender(){try{const r=localStorage.getItem('hw9a');HW=r?JSON.parse(r)||[]:[]}catch(e){}try{const r=localStorage.getItem('hw9a_deleted');DELETED=r?JSON.parse(r)||[]:[]}catch(e){}renderAll()}
 render();setInterval(render,1000);load();
