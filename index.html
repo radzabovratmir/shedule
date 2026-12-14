@@ -61,6 +61,7 @@ background:radial-gradient(circle at 20% 0%,#2a2f6b 0%,transparent 55%),radial-g
 .hwr.dn small{text-decoration:line-through}
 .hwr input{width:22px;height:22px;flex:none}
 .hwr button{border:0;background:none;color:#f87171;font-size:16px}
+.hwr button.edit{color:#c9cdf0}
 .empty{text-align:center;opacity:.6;padding:14px;font-size:13px}
 select option{color:#000}
 </style>
@@ -149,7 +150,8 @@ const SUBJ=[...new Set(I.flat().filter(x=>x.t===0).map(x=>x.n))];
 const dkey=d=>d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate());
 const dlabel=k=>{const a=k.split('-');return new Date(+a[0],a[1]-1,+a[2]).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short'})};
 function nextDate(sub){const n=new Date();for(let k=1;k<=14;k++){const d=new Date(n.getFullYear(),n.getMonth(),n.getDate()+k),w=(d.getDay()+6)%7;if(w<6&&I[w].some(x=>x.t===0&&x.n===sub))return d}return new Date(n.getFullYear(),n.getMonth(),n.getDate()+1)}
-function hwBadge(x){if(x.t!==0)return '';const p=HW.filter(h=>!h.done&&h.sub===x.n);return p.length?`<div class='hwb'>📝 ${esc(p.map(h=>h.text).join('; '))}</div>`:''}
+function hwSource(h){return h.sourceDevice?'с '+h.sourceDevice:'источник не указан'}
+function hwBadge(x){if(x.t!==0)return '';const p=HW.filter(h=>!h.done&&h.sub===x.n);return p.length?`<div class='hwb'>📝 ${esc(p.map(h=>h.text+' ('+hwSource(h)+')').join('; '))}</div>`:''}
 function matchSubj(s){s=String(s||'').toLowerCase();return SUBJ.find(x=>x.toLowerCase()===s)||SUBJ.find(x=>x.toLowerCase().includes(s)||s.includes(x.toLowerCase()))}
 function persistLocal(){try{localStorage.setItem('hw9a',JSON.stringify(HW));localStorage.setItem('hw9a_deleted',JSON.stringify(DELETED))}catch(e){}}
 function saveToCloud(){if(!dbDoc)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>{dbDoc.set({items:HW,deleted:DELETED,updatedAt:Date.now()}).catch(()=>{})},250)}
@@ -160,12 +162,14 @@ function mergeHomework(remote){const deleted=new Set([...DELETED,...(remote.dele
   DELETED=[...deleted];
   persistLocal();renderAll();
 }
-function addHW(sub,text){const now=Date.now();HW.push({id:now+(seq++),sub,text,due:dkey(nextDate(sub)),done:false,updatedAt:now});save();renderAll()}
+function deviceSource(){const mobile=navigator.userAgentData?.mobile??/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);return mobile?'телефона':'компьютера'}
+function addHW(sub,text){const now=Date.now();HW.push({id:now+(seq++),sub,text,due:dkey(nextDate(sub)),done:false,sourceDevice:deviceSource(),updatedAt:now});save();renderAll()}
 function tog(id){const h=HW.find(x=>x.id===id);if(h){h.done=!h.done;h.updatedAt=Date.now();save();renderAll()}}
+function editHW(id){const h=HW.find(x=>x.id===id);if(!h)return;const text=prompt('Изменить домашнее задание:',h.text);if(text===null||!text.trim())return;h.text=text.trim();h.updatedAt=Date.now();save();renderAll()}
 function del(id){HW=HW.filter(x=>x.id!==id);DELETED.push(String(id));save();renderAll()}
 function addFromForm(){const t=$('ht').value.trim();if(t)addHW($('hs').value,t)}
 function setMode(i){mode=i?'hw':'sch';$('m1').className=i?'':'on';$('m2').className=i?'on':'';renderAll()}
-function row(h){return `<div class='hwr${h.done?' dn':''}'><input type='checkbox' ${h.done?'checked':''} onchange='tog(${h.id})'><div class='t'><b>${esc(h.sub)}</b><small>${esc(h.text)} · к ${esc(dlabel(h.due))}</small></div><button onclick='del(${h.id})'>✕</button></div>`}
+function row(h){return `<div class='hwr${h.done?' dn':''}'><input type='checkbox' ${h.done?'checked':''} onchange='tog(${h.id})'><div class='t'><b>${esc(h.sub)}</b><small>${esc(h.text)} · к ${esc(dlabel(h.due))} · добавлено ${esc(hwSource(h))}</small></div><button class='edit' aria-label='Изменить задание' onclick='editHW(${h.id})'>✎</button><button aria-label='Удалить задание' onclick='del(${h.id})'>✕</button></div>`}
 function renderHw(){const el=$('hwv');if(mode!=='hw'){el.style.display='none';return}el.style.display='';const a=HW.filter(h=>!h.done).sort((p,q)=>p.due<q.due?-1:1),d=HW.filter(h=>h.done);
 el.innerHTML=`<div class='hwform'><select id='hs'>${SUBJ.map(s=>`<option>${esc(s)}</option>`).join('')}</select><input id='ht' placeholder='Что задали'><button onclick='addFromForm()'>＋</button></div>`+(a.length?a.map(row).join(''):`<div class='empty'>ДЗ нет, красота 😎</div>`)+(d.length?`<div class='empty'>Сделано</div>`+d.map(row).join(''):'')}
 function renderAll(){render();renderHw()}
